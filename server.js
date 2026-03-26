@@ -47,6 +47,7 @@ import {
   createProviderConnection,
   logProviderStatus,
   ACTIVE_PROVIDER,
+  setActiveProvider,
 } from "./transcription-provider.js";
 import {
   searchWeb,
@@ -146,6 +147,13 @@ app.get("/api/provider", apiLimiter, (_, res) => {
       }[ACTIVE_PROVIDER] || ACTIVE_PROVIDER,
   };
   res.json(info);
+});
+
+app.post("/api/provider", apiLimiter, (req, res) => {
+  const { provider } = req.body;
+  if (!provider) return res.status(400).json({ error: "Missing provider parameter" });
+  setActiveProvider(provider);
+  res.json({ success: true, active: provider });
 });
 
 // File upload — raw binary stream

@@ -22,7 +22,14 @@ import { createClient, LiveTranscriptionEvents } from '@deepgram/sdk';
 import { PassThrough }         from 'stream';
 import { DEEPGRAM_KEYWORDS }   from './vocab.js';
 
-export const ACTIVE_PROVIDER = process.env.TRANSCRIPTION_PROVIDER || 'deepgram';
+export let ACTIVE_PROVIDER = process.env.TRANSCRIPTION_PROVIDER || 'deepgram';
+
+export function setActiveProvider(providerName) {
+  if (PROVIDERS[providerName]) {
+    ACTIVE_PROVIDER = providerName;
+    console.log(`\n🎙  STT Provider dynamically switched to: ${PROVIDERS[providerName]}`);
+  }
+}
 
 export const PROVIDERS = {
   deepgram:       'Deepgram Nova-2',
@@ -82,6 +89,7 @@ async function createDeepgramConnection(clientWs, { apiKey }) {
     return nullProvider();
   }
 
+  console.log('Deepgram STT: Initializing client...');
   const dg = createClient(key);
   let dgConn = null;
   let ready = false;
@@ -95,15 +103,14 @@ async function createDeepgramConnection(clientWs, { apiKey }) {
       diarize:          true,
       punctuate:        true,
       interim_results:  true,
-      utterance_end_ms: 800,
-      vad_events:       true,
+      endpointing:      300,
       encoding:         'linear16',
       sample_rate:      16000,
       channels:         1,
-      keywords:         DEEPGRAM_KEYWORDS,
     });
 
     dgConn.on(LiveTranscriptionEvents.Open, () => {
+      console.log('Deepgram STT: Connection opened');
       ready = true;
       while (queue.length > 0) {
         const chunk = queue.shift();
@@ -113,22 +120,31 @@ async function createDeepgramConnection(clientWs, { apiKey }) {
 
     dgConn.on(LiveTranscriptionEvents.Transcript, (data) => {
       const alt = data.channel?.alternatives?.[0];
-      if (!alt?.transcript) return;
+      const text = alt?.transcript || '';
 
-      send(clientWs, {
-        type:       data.is_final ? 'final' : 'interim',
-        transcript: alt.transcript,
-        speaker:    alt.words?.[0]?.speaker ?? 0,
-        confidence: alt.confidence ?? 1,
-        words:      alt.words || [],
-      });
+      if (text.trim() !== '') {
+        send(clientWs, {
+          type:       data.is_final ? 'final' : 'interim',
+          transcript: text,
+          speaker:    alt?.words?.[0]?.speaker ?? 0,
+          confidence: alt?.confidence ?? 1,
+          words:      alt?.words || [],
+        });
+      }
+
+      // Synthesize utterance_end for the frontend exactly like Google does
+      if (data.is_final) {
+        send(clientWs, { type: 'utterance_end' });
+      }
     });
 
     dgConn.on(LiveTranscriptionEvents.UtteranceEnd, () => {
+      console.log('Deepgram STT: Utterance end detected');
       send(clientWs, { type: 'utterance_end' });
     });
 
     dgConn.on(LiveTranscriptionEvents.SpeechStarted, () => {
+      console.log('Deepgram STT: Speech started');
       send(clientWs, { type: 'speech_started' });
     });
 
@@ -138,6 +154,7 @@ async function createDeepgramConnection(clientWs, { apiKey }) {
     });
 
     dgConn.on(LiveTranscriptionEvents.Close, () => {
+      console.log('Deepgram STT: Connection closed');
       ready = false;
     });
 
@@ -161,8 +178,13 @@ async function createDeepgramConnection(clientWs, { apiKey }) {
       }
     },
     stop: () => {
+      console.log('Deepgram STT: Stopping connection...');
       try {
         dgConn?.requestClose();
+        // Give it a moment to send final events before the socket severs
+        setTimeout(() => {
+          try { dgConn?.disconnect(); } catch (_) {}
+        }, 1000);
       } catch (_) {}
     },
   };

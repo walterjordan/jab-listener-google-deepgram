@@ -1364,7 +1364,7 @@
         </div>
         <div class="chip v" id="dgChip" style="display: none">
           <div class="cdot"></div>
-          DEEPGRAM
+          <span id="sttChipLabel">DEEPGRAM</span>
         </div>
         <div class="chip bi" id="devChip">
           <div class="cdot"></div>
@@ -1428,6 +1428,15 @@
                 step="0.5"
                 value="1"
               />
+            </div>
+            <div class="slider-row" style="margin-top: 10px;">
+              <div class="slider-lbl">
+                <span>STT Provider</span>
+              </div>
+              <select id="sttProviderSelect" style="width: 100%; background: var(--s1); border: 1px solid var(--border); color: var(--text); padding: 5px; border-radius: 4px; font-family: inherit; font-size: 12px;" onchange="changeProvider(this.value)">
+                <option value="deepgram">Deepgram Nova-2</option>
+                <option value="google">Google Cloud STT</option>
+              </select>
             </div>
             <div class="live-topic" id="liveTopicDiv">
               🔍 detecting topic...
@@ -1742,7 +1751,7 @@
         isStreaming = false,
         mode = "auto",
         silenceMs = 1000;
-      let usingDeepgram = false,
+      let usingServerSTT = false,
         qaCount = 0,
         answeredCount = 0,
         filteredCount = 0,
@@ -1750,7 +1759,7 @@
         tagCounts = {},
         spaceHeld = false,
         docsTopics = [];
-      let deepgramWs = null,
+      let serverWs = null,
         audioCtx = null,
         processor = null,
         analyser = null,
@@ -1813,6 +1822,7 @@
         createSession();
         enumerateDevices();
         loadDocsInfo();
+        loadProviderInfo();
       })();
 
       async function createSession() {
@@ -1822,6 +1832,34 @@
           sessionId = d.sessionId;
         } catch (e) {
           showToast("⚠ Cannot reach backend — run: npm start");
+        }
+      }
+
+      async function loadProviderInfo() {
+        try {
+          const r = await fetch(`${BASE}/api/provider`);
+          const d = await r.json();
+          document.getElementById("sttProviderSelect").value = d.active;
+          document.getElementById("sttChipLabel").textContent = String(d.active).toUpperCase();
+          document.getElementById("dgLabel").textContent = "· " + d.active;
+        } catch (_) {}
+      }
+
+      async function changeProvider(provider) {
+        try {
+          await fetch(`${BASE}/api/provider`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ provider })
+          });
+          document.getElementById("sttChipLabel").textContent = String(provider).toUpperCase();
+          document.getElementById("dgLabel").textContent = "· " + provider;
+          if (usingServerSTT) { // re-init WS
+            stopMic();
+            await startMic();
+          }
+        } catch(e) {
+          console.error("Failed to change provider:", e);
         }
       }
 
@@ -1897,7 +1935,7 @@
       }
 
       async function startMic() {
-        const ok = await startDeepgram();
+        const ok = await startServerSTT();
         if (!ok) startFallbackSR();
         isListening = true;
         setMicUI("rec", "● Listening");
@@ -1915,7 +1953,7 @@
             resetTranscript();
           }
         }
-        if (usingDeepgram) stopDeepgram();
+        if (usingServerSTT) stopServerSTT();
         else {
           if (recognition) {
             recognition.onend = null;
@@ -1928,7 +1966,7 @@
         stopTopicPolling();
       }
 
-      async function startDeepgram() {
+      async function startServerSTT() {
         try {
           const devId = document.getElementById("devSelect").value;
           const ac = devId
@@ -1973,11 +2011,11 @@
           processor.connect(audioCtx.destination);
           const ws = new WebSocket(`${WS_BASE}/transcribe`);
           ws.binaryType = "arraybuffer";
-          deepgramWs = ws;
+          serverWs = ws;
           let connected = false;
           ws.onopen = () => {
             connected = true;
-            usingDeepgram = true;
+            usingServerSTT = true;
             document.getElementById("dgChip").style.display = "flex";
             document.getElementById("dgLabel").style.display = "inline";
           };
@@ -2011,12 +2049,12 @@
           };
           ws.onerror = () => {
             if (!connected) {
-              usingDeepgram = false;
+              usingServerSTT = false;
               startFallbackSR();
             }
           };
           ws.onclose = () => {
-            usingDeepgram = false;
+            usingServerSTT = false;
           };
           processor.onaudioprocess = (e) => {
             if (!connected || ws.readyState !== WebSocket.OPEN) return;
@@ -2034,16 +2072,21 @@
         }
       }
 
-      function stopDeepgram() {
+      function stopServerSTT() {
         clearInterval(vuInterval);
         document.getElementById("vuFill").style.width = "0%";
         document.getElementById("vuPct").textContent = "0%";
-        if (deepgramWs) {
+        if (serverWs) {
+          const oldWs = serverWs;
+          serverWs = null;
           try {
-            deepgramWs.send(JSON.stringify({ type: "stop" }));
+            oldWs.send(JSON.stringify({ type: "stop" }));
           } catch (_) {}
-          deepgramWs.close();
-          deepgramWs = null;
+          // Do not instantly close the WS here; let the server/provider send the final payload 
+          // and close it from their end, or we can close it after a timeout if needed.
+          setTimeout(() => {
+             try { if(oldWs) oldWs.close(); } catch(_) {}
+          }, 1500);
         }
         if (processor) {
           processor.disconnect();
@@ -2061,7 +2104,7 @@
           mediaStream.getTracks().forEach((t) => t.stop());
           mediaStream = null;
         }
-        usingDeepgram = false;
+        usingServerSTT = false;
         document.getElementById("dgChip").style.display = "none";
         document.getElementById("dgLabel").style.display = "none";
       }

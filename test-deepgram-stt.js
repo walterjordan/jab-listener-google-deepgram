@@ -1,50 +1,33 @@
+import 'dotenv/config';
 import { createClient, LiveTranscriptionEvents } from '@deepgram/sdk';
-import dotenv from 'dotenv';
-dotenv.config();
 
-async function main() {
-  const apiKey = process.env.DEEPGRAM_API_KEY;
-  if (!apiKey) {
-    console.error('No DEEPGRAM_API_KEY found in .env');
-    process.exit(1);
-  }
+const apiKey = process.env.DEEPGRAM_API_KEY;
+console.log('Testing Deepgram with API Key:', apiKey);
 
-  console.log('Testing Deepgram Connection...');
-  const deepgram = createClient(apiKey);
-  
-  try {
-    const connection = deepgram.listen.live({
-      model: 'nova-2',
-      language: 'en-US',
-      encoding: 'linear16',
-      sample_rate: 16000,
-      channels: 1,
-    });
+const dg = createClient(apiKey);
+const dgConn = dg.listen.live({
+  model: 'nova-2',
+  language: 'en-US',
+  smart_format: true,
+  diarize: true,
+  punctuate: true,
+  interim_results: true,
+  encoding: 'linear16',
+  sample_rate: 16000,
+  channels: 1,
+});
 
-    connection.on(LiveTranscriptionEvents.Open, () => {
-      console.log('✅ Successfully connected to Deepgram live stream!');
-      
-      // We can safely close right away since it connected
-      setTimeout(() => {
-        connection.requestClose();
-        console.log('Connection closed gracefully.');
-        process.exit(0);
-      }, 1000);
-    });
+dgConn.on(LiveTranscriptionEvents.Open, () => {
+  console.log('Deepgram STT connection OPEN');
+  dgConn.requestClose();
+});
 
-    connection.on(LiveTranscriptionEvents.Error, (err) => {
-      console.error('❌ Deepgram Error:', err);
-      process.exit(1);
-    });
+dgConn.on(LiveTranscriptionEvents.Error, (err) => {
+  console.error('Deepgram STT Error:');
+  console.error(err);
+});
 
-    connection.on(LiveTranscriptionEvents.Close, () => {
-      console.log('Deepgram connection closed.');
-    });
-
-  } catch (err) {
-    console.error('❌ Failed to establish Deepgram client:', err.message);
-    process.exit(1);
-  }
-}
-
-main();
+dgConn.on(LiveTranscriptionEvents.Close, () => {
+  console.log('Deepgram STT connection CLOSED');
+  process.exit(0);
+});

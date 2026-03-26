@@ -24,9 +24,13 @@ ws.on('open', async () => {
     });
 
     audioStream.on('end', () => {
-      console.log('Finished sending audio file.');
-      // Give some time for final transcription results before closing
-      setTimeout(() => ws.close(), 2000);
+      console.log('Finished sending audio file. Waiting for final transcript...');
+      setTimeout(() => {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: "stop" }));
+        }
+        setTimeout(() => ws.close(), 1000);
+      }, 5000);
     });
 
     audioStream.on('error', (err) => {
